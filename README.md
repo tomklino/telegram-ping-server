@@ -21,7 +21,7 @@ Environment:
 
 ### 1) Azure Key Vault (preferred)
 
-Create `config.yaml` next to `server.py` (copy from `config.example.yaml`).
+Create `config.yaml` in the repository root (copy from `config.example.yaml`).
 
 If `config.yaml` contains `token.azure_key_vault`, the server will:
 - attempt to read the token from Azure Key Vault on startup
@@ -61,7 +61,7 @@ python -m pip install -r requirements.txt
 
 ```bash
 export PING_DESTINATION="123456789"
-python server.py
+python -m src.server
 ```
 
 > Note: Do not run with `uvicorn --reload` when using stdin prompting.

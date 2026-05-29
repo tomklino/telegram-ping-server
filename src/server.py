@@ -95,8 +95,10 @@ async def ping(req: PingRequest, _: None = Depends(require_password)):
 
 if __name__ == "__main__":
     import uvicorn
-    import getpass
     from pathlib import Path
+
+    from .config_loader import ConfigLoaderError, load_config_yaml
+    from .token_source import TokenSourceError, TokenSourceFactory
 
     # Show INFO logs for our app, but silence noisy dependency loggers.
     logging.basicConfig(level=logging.INFO)
@@ -106,87 +108,6 @@ if __name__ == "__main__":
     logging.getLogger("azure.identity").setLevel(logging.WARNING)
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    def _read_config_yaml() -> dict:
-        """Best-effort YAML config loader.
-
-        Reads config.yaml in the same directory as this file.
-        Returns {} if the file doesn't exist.
-        Raises SystemExit if the file exists but can't be parsed.
-        """
-        cfg_path = Path(__file__).with_name("config.yaml")
-        if not cfg_path.exists():
-            return {}
-
-        try:
-            import yaml  # PyYAML
-        except Exception as e:  # pragma: no cover
-            raise SystemExit(
-                "config.yaml exists but PyYAML is not installed. Install dependencies."
-            ) from e
-
-        try:
-            with cfg_path.open("r", encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
-            if not isinstance(data, dict):
-                raise TypeError("config root must be a mapping")
-            return data
-        except Exception as e:
-            raise SystemExit(f"Failed to parse config.yaml: {e}") from e
-
-    def _get_akv_pointer(cfg: dict) -> Optional[dict]:
-        token_cfg = cfg.get("token") if isinstance(cfg, dict) else None
-        if not isinstance(token_cfg, dict):
-            return None
-        akv = token_cfg.get("azure_key_vault")
-        if not isinstance(akv, dict):
-            return None
-        return akv
-
-    def _fetch_token_from_azure_key_vault(akv: dict) -> str:
-        vault_name = akv.get("vault_name")
-        secret_name = akv.get("secret_name")
-        secret_version = akv.get("secret_version")
-        authority_host = akv.get("authority_host")
-
-        if not vault_name or not secret_name:
-            raise SystemExit(
-                "config.yaml token.azure_key_vault requires vault_name and secret_name"
-            )
-
-        # Log the pointer, not the secret.
-        logger.info("Startup: reading token from vault %s/%s", vault_name, secret_name)
-
-        try:
-            from azure.identity import DefaultAzureCredential
-            from azure.keyvault.secrets import SecretClient
-        except Exception as e:
-            logger.info("Failed to read token from vault (missing Azure dependencies): %s", e)
-            raise SystemExit(
-                "Azure Key Vault dependencies not installed. Install requirements.txt"
-            ) from e
-
-        vault_url = f"https://{vault_name}.vault.azure.net"
-
-        # DefaultAzureCredential supports many auth methods (Azure CLI login,
-        # managed identity, env vars). We do not print token/secret values.
-        credential_kwargs = {}
-        if authority_host:
-            credential_kwargs["authority"] = authority_host
-        credential = DefaultAzureCredential(**credential_kwargs)
-
-        client = SecretClient(vault_url=vault_url, credential=credential)
-
-        try:
-            secret = client.get_secret(secret_name, secret_version)
-            value = secret.value
-            if not value:
-                logger.info("Failed to read token from vault (empty secret)")
-                raise SystemExit("Azure Key Vault secret is empty")
-            logger.info("Successfully read token from vault")
-            return value
-        except Exception as e:
-            logger.info("Failed to read token from vault: %s", e)
-            raise SystemExit(f"Failed to read token from Azure Key Vault: {e}") from e
 
     # PASSWORD is a module-level variable used by the auth dependency.
     # Since we're at module scope here, no 'global' is needed.
@@ -194,18 +115,21 @@ if __name__ == "__main__":
     if not PASSWORD:
         raise SystemExit("PASSWORD env var must be set (server refuses to start)")
 
-    cfg = _read_config_yaml()
-    akv = _get_akv_pointer(cfg)
+    # Load config from repo root (not from src/).
+    cfg_path = Path(__file__).resolve().parents[1] / "config.yaml"
 
-    if akv is not None:
-        # If config points to Azure Key Vault, do NOT fall back to stdin.
-        BOT_TOKEN = _fetch_token_from_azure_key_vault(akv)
-    else:
-        # Prompt on stderr so stdout stays clean for piping/logging.
-        print("token: ", end="", flush=True)
-        BOT_TOKEN = getpass.getpass("")
-        if not BOT_TOKEN:
-            raise SystemExit("No bot token provided")
+    try:
+        cfg = load_config_yaml(cfg_path)
+    except ConfigLoaderError as e:
+        # main file may exit; modules should raise exceptions.
+        raise SystemExit(str(e)) from e
+
+    try:
+        token_source = TokenSourceFactory.from_config(cfg)
+        BOT_TOKEN = token_source.get()
+    except TokenSourceError as e:
+        # main file may exit; modules should raise exceptions.
+        raise SystemExit(str(e)) from e
 
     uvicorn.run(app, host="127.0.0.1", port=8000)
 
