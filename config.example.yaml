@@ -1,0 +1,28 @@
+# telegram_ping_server configuration
+#
+# Copy to: config.yaml (same directory as server.py)
+#
+# If token.azure_key_vault is present, the server will attempt to fetch the
+# token from Azure Key Vault on startup. If it fails, the server exits and WILL
+# NOT fall back to reading from stdin.
+#
+# If this file is missing or token.azure_key_vault is omitted, the server will
+# prompt for the token on stdin (silently) on startup.
+
+token:
+  azure_key_vault:
+    # Name of the Key Vault (not the full URL). Example: "lutravault-pi-ai"
+    vault_name: lutravault-pi-ai
+
+    # Name of the secret in the vault. Example: "telegram-bot-token"
+    secret_name: telegram-bot-token
+
+    # Azure cloud authority host (optional). Omit for public Azure.
+    # Examples:
+    # - Public Azure: https://login.microsoftonline.com
+    # - Azure US Gov: https://login.microsoftonline.us
+    # - Azure China: https://login.chinacloudapi.cn
+    authority_host: https://login.microsoftonline.com
+
+    # (Optional) Secret version. If omitted, the latest version is fetched.
+    # secret_version: ""
